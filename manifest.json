@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "Civitai Post Downloader",
+  "version": "1.4.0",
+  "description": "Download post galleries with custom folder naming and sorting.",
+  "permissions": [
+    "downloads",
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://civitai.com/*",
+	"https://civitai.red/*"
+  ],
+  "action": {
+    "default_title": "Open Civitai Post Downloader Settings"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+		"https://civitai.com/*",
+		"https://civitai.red/*"
+	  ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "dirtyfingermlp@gmail.com",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  }
+}
