@@ -1,0 +1,12 @@
+{
+  "name": "civitai-post-downloader",
+  "version": "1.5.0",
+  "private": true,
+  "description": "Dev-only tests for the Civitai Post Downloader extension (not shipped).",
+  "scripts": {
+    "test": "node test-content.js"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0"
+  }
+}

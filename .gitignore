@@ -1,3 +1,7 @@
 # Packaged extension archives - regenerate from source when needed
 *.zip
 *.xpi
+
+# Test tooling (dev-only, not shipped in the extension)
+node_modules/
+package-lock.json

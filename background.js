@@ -21,6 +21,11 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         processDownload(message.data, tabId, sendResponse);
         return true; 
     }
+    if (message.action === "download_batch") {
+        const tabId = sender.tab.id;
+        processBatchDownload(message.data, tabId, sendResponse);
+        return true;
+    }
 });
 
 // 2. Listen for Download Changes (Finish/Fail)
@@ -62,6 +67,61 @@ async function processDownload(data, tabId, sendResponse) {
         console.error("Background Error:", error);
         sendResponse({ status: "error", message: error.message });
     }
+}
+
+// --- BATCH DOWNLOADING ---
+// Queues several posts behind a concurrency gate so a large batch does not
+// flood the downloads shelf. Progress messages reuse the single-post flow,
+// since tabDownloadSets accumulates across every post of the batch.
+const MAX_CONCURRENT = 25;
+
+async function processBatchDownload(data, tabId, sendResponse) {
+    try {
+        const posts = (data && data.posts) || [];
+        if (posts.length === 0) throw new Error("No posts in batch.");
+
+        let totalQueued = 0;
+        for (const post of posts) {
+            // Wait until the tab is below the concurrency gate.
+            while (await getActiveCount(tabId) >= MAX_CONCURRENT) {
+                await sleep(500);
+            }
+            totalQueued += await handleDownload(post, tabId);
+        }
+
+        sendResponse({ status: "success", count: totalQueued });
+    } catch (error) {
+        console.error("Background Batch Error:", error);
+        sendResponse({ status: "error", message: error.message });
+    }
+}
+
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Counts downloads still in flight for a tab by watching real download state.
+async function getActiveCount(tabId) {
+    const set = tabDownloadSets.get(tabId);
+    if (!set || set.size === 0) return 0;
+
+    let active = 0;
+    for (const id of set) {
+        try {
+            const items = await browser.downloads.search({ id });
+            if (items && items.length > 0) {
+                const st = items[0].state;
+                if (st !== 'complete' && st !== 'interrupted') active++;
+            } else {
+                // Gone from history: treat as finished.
+                set.delete(id);
+                downloadToTabMap.delete(id);
+            }
+        } catch (e) {
+            active++;
+        }
+    }
+    return active;
 }
 
 // --- SANITIZATION & GENERATION ---
