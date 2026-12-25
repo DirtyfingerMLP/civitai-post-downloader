@@ -16,6 +16,10 @@ const tabDownloadSets = new Map();
 
 // 1. Listen for requests from Content Script
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message.action === "open_settings") {
+        browser.runtime.openOptionsPage();
+        return;
+    }
     if (message.action === "download_media") {
         const tabId = sender.tab.id;
         processDownload(message.data, tabId, sendResponse);
@@ -26,6 +30,54 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         processBatchDownload(message.data, tabId, sendResponse);
         return true;
     }
+});
+
+// --- ABORT SUPPORT ---
+// Per-tab cancellation tokens: set when the user aborts, checked by the batch loop
+// so it stops issuing new downloads instead of running to completion.
+const batchTokens = new Map();
+
+async function abortTabDownloads(tabId) {
+    // 1. Stop the queue from issuing further downloads.
+    const token = batchTokens.get(tabId);
+    if (token) token.cancelled = true;
+
+    // 2. Recall everything already handed to Firefox (partial files are discarded).
+    const set = tabDownloadSets.get(tabId);
+    let cancelled = 0;
+    if (set && set.size > 0) {
+        for (const id of Array.from(set)) {
+            try {
+                await browser.downloads.cancel(id);
+                cancelled++;
+            } catch (e) {
+                console.warn("Abort: could not cancel download " + id, e);
+            }
+        }
+    }
+
+    // 3. Forget this tab's bookkeeping so the gate and progress counters reset.
+    if (set) set.clear();
+    for (const [downloadId, owner] of Array.from(downloadToTabMap.entries())) {
+        if (owner === tabId) downloadToTabMap.delete(downloadId);
+    }
+
+    // 4. Tell the page to drop its "Downloading N" state.
+    browser.tabs.sendMessage(tabId, { action: "batch_aborted", cancelled }).catch(() => {});
+
+    return { status: "success", cancelled };
+}
+
+// Registered as its own listener so aborting stays independent of the batch flow.
+browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message.action !== "abort_downloads") return false;
+    abortTabDownloads(sender.tab.id)
+        .then(sendResponse)
+        .catch((error) => {
+            console.error("Abort Error:", error);
+            sendResponse({ status: "error", message: error.message });
+        });
+    return true;
 });
 
 // 2. Listen for Download Changes (Finish/Fail)
@@ -76,23 +128,29 @@ async function processDownload(data, tabId, sendResponse) {
 const MAX_CONCURRENT = 25;
 
 async function processBatchDownload(data, tabId, sendResponse) {
+    const token = { cancelled: false };
+    batchTokens.set(tabId, token);
     try {
         const posts = (data && data.posts) || [];
         if (posts.length === 0) throw new Error("No posts in batch.");
 
         let totalQueued = 0;
         for (const post of posts) {
-            // Wait until the tab is below the concurrency gate.
+            // Wait until the tab is below the concurrency gate, or until aborted.
             while (await getActiveCount(tabId) >= MAX_CONCURRENT) {
+                if (token.cancelled) break;
                 await sleep(500);
             }
+            if (token.cancelled) break;
             totalQueued += await handleDownload(post, tabId);
         }
 
-        sendResponse({ status: "success", count: totalQueued });
+        sendResponse({ status: "success", count: totalQueued, aborted: token.cancelled });
     } catch (error) {
         console.error("Background Batch Error:", error);
         sendResponse({ status: "error", message: error.message });
+    } finally {
+        if (batchTokens.get(tabId) === token) batchTokens.delete(tabId);
     }
 }
 

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Civitai Post Downloader",
-  "version": "1.5.0",
-  "description": "Download post galleries with custom folder naming and sorting.",
+  "version": "1.8.0",
+  "description": "Select and Download post galleries in one go. Custom file & folder naming and sorting files by post order.",
   "permissions": [
     "downloads",
     "storage",
