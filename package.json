@@ -3,6 +3,7 @@
   "version": "1.8.0",
   "private": true,
   "description": "Dev-only tests for the Civitai Post Downloader extension (not shipped).",
+  "license": "MIT",
   "scripts": {
     "test": "node test-content.js",
     "pack": "powershell -Command \"Compress-Archive -Path manifest.json,background.js,content.js,options.html,options.js -DestinationPath civitai-post-downloader.zip -Force\""
