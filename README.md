@@ -1,8 +1,8 @@
 # Civitai Post Downloader
 
-This Add-on adds a Download-button to the civitai post-pages.
+This browser extension adds a download-button to the civitai post-pages.
 
-You can select posts and download the selected posts in one go, or you can download a single post while viewing it.
+You can select posts and download the selected posts in one go, or you can download a single post while viewing it with one click.
 
 You can specify separate folders for image and video downloads and use tags to name the folders and the files.
 
