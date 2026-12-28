@@ -6,7 +6,24 @@ You can select posts and download the selected posts in one go, or you can downl
 
 You can specify separate folders for image and video downloads and use tags to name the folders and the files.
 
-It even adds a prefix-counter to the file-names - if so desired - to preserve the order in which the media items appear in the post. That's useful because the actual filenames do not always provide the display order of the post itself.
+Per default the saved items get a filename-prefix to preserve the order in which the media items appear in the post. That's useful because the actual filenames do not always equal the display order in the post itself.
+
+<img width="976" height="649" alt="civitai posts dl 1" src="https://github.com/user-attachments/assets/499f5748-f089-4ed7-a2c8-76c035ddb437" />
+
+## Download & Installation
+
+https://addons.mozilla.org/en-GB/firefox/addon/civitai-multi-post-downloader/
+
+Note: the listing above can lag a little while Mozilla finishes processing an upload.
+Until then you can install the very same signed build straight from this repository - click the link,
+then open the downloaded file with Firefox (it is signed by Mozilla, so no developer settings are needed):
+
+[dist/20500373bf344266a1c3-1.8.0.xpi](https://github.com/DirtyfingerMLP/civitai-post-downloader/raw/main/dist/20500373bf344266a1c3-1.8.0.xpi)
+
+## Requirements
+
+Firefox or any other browser that accepts .xpi files. 
+I haven't tried porting it for chrome yet.
 
 <img width="976" height="649" alt="civitai posts dl 1" src="https://github.com/user-attachments/assets/499f5748-f089-4ed7-a2c8-76c035ddb437" />
 

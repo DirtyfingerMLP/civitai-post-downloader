@@ -2,6 +2,9 @@
 *.zip
 *.xpi
 
+# ...except the signed build that README.md links to for direct installation
+!dist/*.xpi
+
 # Test tooling (dev-only, not shipped in the extension)
 node_modules/
 package-lock.json

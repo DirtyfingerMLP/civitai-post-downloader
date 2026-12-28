@@ -11,7 +11,7 @@
   ],
   "host_permissions": [
     "https://civitai.com/*",
-	"https://civitai.red/*"
+	  "https://civitai.red/*"
   ],
   "action": {
     "default_title": "Open Civitai Post Downloader Settings"
@@ -26,16 +26,16 @@
   "content_scripts": [
     {
       "matches": [
-		"https://civitai.com/*",
-		"https://civitai.red/*"
-	  ],
+		    "https://civitai.com/*",
+		    "https://civitai.red/*"
+	    ],
       "js": ["content.js"],
       "run_at": "document_idle"
     }
   ],
   "browser_specific_settings": {
     "gecko": {
-      "id": "dirtyfingermlp@gmail.com",
+      "id": "{7754493c-a522-4cd7-9090-167d8bef3526}",
       "data_collection_permissions": {
         "required": ["none"]
       }
