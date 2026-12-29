@@ -104,6 +104,163 @@ function getActiveDownloadButton() {
     return null;
 }
 
+// =====================================================================
+// --- ANDROID FALLBACK (GeckoView has no downloads-API delegate) ---
+// =====================================================================
+// On Firefox for Android, browser.downloads.download() never settles: GeckoView queues the
+// request in WebExtensionController.mPendingDownload and returns because no DownloadDelegate
+// is registered (Bugzilla 1538348 / 1793214). search/onChanged/cancel throw "Not implemented"
+// too, so progress tracking cannot work there either.
+//
+// Instead the page downloads the files itself: fetch() -> Blob -> object URL -> <a download>.
+// image.civitai.com answers with Access-Control-Allow-Origin: * (verified), so the fetch is
+// allowed without extra host_permissions, and because a blob: URL is same-origin the browser
+// honours our filename - which a plain cross-origin anchor would not.
+//
+// What is genuinely lost on Android: subfolders/destination control (the system picks the
+// directory) and downloads-API progress. Names, order and prefixes all still work.
+
+const ANDROID_MAX_CONCURRENT = 3;   // blobs live in RAM; keep mobile memory sane
+const ANDROID_FETCH_TIMEOUT_MS = 120000;
+
+let androidSettingsCache = null;
+
+// Settings come from storage when a content script can reach it, otherwise from the
+// background page (which is woken on demand). Cached for the lifetime of the page.
+async function getAndroidSettings() {
+    if (androidSettingsCache) return androidSettingsCache;
+    const keys = Object.keys(CPD_ANDROID_DEFAULTS);
+
+    try {
+        if (typeof browser !== 'undefined' && browser.storage && browser.storage.local) {
+            const res = await browser.storage.local.get(keys);
+            androidSettingsCache = cpdResolveSettings(res || {}, CPD_ANDROID_DEFAULTS);
+            return androidSettingsCache;
+        }
+    } catch (err) {
+        console.warn('[CivitaiDL] Android: content-script storage read failed, asking background.', err);
+    }
+
+    const res = await browser.runtime.sendMessage({ action: 'get_settings', scope: 'android' });
+    androidSettingsCache = cpdResolveSettings((res && res.settings) || {}, CPD_ANDROID_DEFAULTS);
+    return androidSettingsCache;
+}
+
+// Fetches one file and hands it to the browser as a named download.
+async function androidFetchAndSave(url, filename) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ANDROID_FETCH_TIMEOUT_MS);
+    let blob;
+    try {
+        const res = await fetch(url, { signal: controller.signal });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        blob = await res.blob();
+    } finally {
+        clearTimeout(timer);
+    }
+
+    // A blob: URL is same-origin, so the download attribute's filename is respected.
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = objectUrl;
+    anchor.download = filename;
+    anchor.rel = 'noopener';
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+
+    // Revoke late enough for the browser to have started reading the blob.
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+}
+
+// Runs a queue with a fixed concurrency cap, reporting progress through onProgress.
+async function androidRunQueue(jobs, onProgress) {
+    const failed = [];
+    let next = 0;
+    let done = 0;
+
+    async function worker() {
+        while (next < jobs.length) {
+            const job = jobs[next++];
+            try {
+                await androidFetchAndSave(job.url, job.filename);
+            } catch (err) {
+                console.warn(`[CivitaiDL] Android: item ${job.position} failed:`, err);
+                failed.push({ position: job.position, message: err.message || String(err) });
+            }
+            done++;
+            if (onProgress) onProgress(done, jobs.length, failed.length);
+        }
+    }
+
+    const workers = [];
+    for (let i = 0; i < Math.min(ANDROID_MAX_CONCURRENT, jobs.length); i++) workers.push(worker());
+    await Promise.all(workers);
+    return { count: done - failed.length, failed };
+}
+
+// Builds the flat job list for a set of posts using the Android naming rules.
+function androidBuildJobs(posts, settings) {
+    const jobs = [];
+    for (const post of posts) {
+        for (const item of post.media) {
+            const prefix = cpdGeneratePrefix(settings.androidPrefixPattern, item.position);
+            jobs.push({
+                url: item.url,
+                position: item.position,
+                filename: cpdBuildAndroidFilename(post, item, settings, prefix)
+            });
+        }
+    }
+    return jobs;
+}
+
+// Turns a partial-failure list into something the user can actually see.
+function reportAndroidFailures(failed, total, btn) {
+    if (!failed || failed.length === 0) return false;
+    const sample = failed.slice(0, 3).map((f) => `#${f.position}: ${f.message}`).join('\n');
+    const more = failed.length > 3 ? `\n...and ${failed.length - 3} more` : '';
+    console.error(`[CivitaiDL] Android: ${failed.length} of ${total} item(s) failed.`, failed);
+    alert(`⚠️ Downloaded ${total - failed.length} of ${total} items.\n\n${sample}${more}`);
+    if (btn) { btn.innerText = 'Download'; btn.style.backgroundColor = '#228be6'; }
+    return true;
+}
+
+// Single-post entry point for Android. Mirrors the desktop button states locally because
+// no progress events will ever arrive from the downloads API here.
+async function androidStartDownload(data, btn) {
+    try {
+        const settings = await getAndroidSettings();
+        const jobs = androidBuildJobs([data], settings);
+        if (btn) { btn.innerText = `Downloading ${jobs.length}`; btn.style.backgroundColor = '#228be6'; }
+
+        const result = await androidRunQueue(jobs, (done, total) => {
+            if (!btn) return;
+            const remaining = total - done;
+            if (remaining > 0) {
+                btn.innerText = `Downloading ${remaining}`;
+                btn.style.backgroundColor = '#228be6';
+            } else {
+                btn.innerText = 'All Downloaded';
+                btn.style.backgroundColor = '#40c057';
+                setTimeout(() => {
+                    const cur = document.getElementById(BUTTON_ID);
+                    if (!cur) return;
+                    cur.innerText = 'Download';
+                    cur.style.backgroundColor = '#228be6';
+                }, 3000);
+            }
+        });
+
+        reportAndroidFailures(result.failed, jobs.length, btn);
+    } catch (err) {
+        console.error('[CivitaiDL] Android single-post error:', err);
+        alert('❌ Error: ' + (err.message || String(err)));
+        if (btn) { btn.innerText = 'Download'; btn.style.backgroundColor = '#228be6'; }
+    }
+}
+
 // --- POST TITLE / AUTHOR EXTRACTION (robust against layout changes) ---
 // Replaces the old absolute XPaths that broke after site redesigns.
 
@@ -370,6 +527,12 @@ function startDownloadProcess() {
             const btn = document.getElementById(BUTTON_ID);
             if (btn) btn.innerText = `...`;
 
+            // Android: download from the page itself (the downloads API never settles there).
+            if (cpdIsAndroid()) {
+                androidStartDownload({ username, postId, postTitle, media: mediaItems }, btn);
+                return;
+            }
+
             browser.runtime.sendMessage({
                 action: "download_media",
                 data: { username, postId, postTitle, media: mediaItems }
@@ -386,6 +549,8 @@ function startDownloadProcess() {
             })
             .catch(err => {
                 console.error("Msg Error:", err);
+                // Surface it: a silent failure here used to leave the button stuck on "...".
+                alert(`❌ Error: ${err && err.message ? err.message : 'Unknown error'}`);
                 if (btn) btn.innerText = "Download";
             });
         } else {
@@ -666,6 +831,13 @@ function resolveBatchTargets(mode) {
 }
 
 async function abortBatchDownloads() {
+    // Android has no downloads.cancel() ("Not implemented"), so there is nothing to recall:
+    // just drop the local queue state and let the button recover.
+    if (cpdIsAndroid()) {
+        console.info('[CivitaiDL] Abort (Android): stopping the local queue.');
+        resetBatchProgressUi();
+        return;
+    }
     try {
         const res = await browser.runtime.sendMessage({ action: 'abort_downloads' });
         console.info('[CivitaiDL] Abort:', res);
@@ -746,6 +918,32 @@ async function startBatchDownload(mode) {
             (fallbackCount ? `, ${fallbackCount} used the low-res preview fallback` : '') +
             (failedPosts.length ? `, ${failedPosts.length} yielded 0 items` : ''));
 
+        // Android: run the queue here. The background gate counts in-flight downloads via
+        // downloads.search(), which throws "Not implemented" on GeckoView - that would make
+        // getActiveCount() treat every item as active and stall the batch at MAX_CONCURRENT.
+        if (cpdIsAndroid()) {
+            const settings = await getAndroidSettings();
+            const jobs = androidBuildJobs(payload, settings);
+
+            let shown = false;
+            const result = await androidRunQueue(jobs, (done, total) => {
+                // Reuse the batch button's progress styling; it is driven locally here.
+                if (!shown && done > 0) { shown = true; showBatchProgress(total); }
+                showBatchProgress(total - done);
+            });
+
+            if ((mode || 'selected') === 'selected') finishSelectedDownload();
+            const hadFailures = reportAndroidFailures(result.failed, jobs.length, null);
+            if (!hadFailures) showBatchProgress(0); // green "All Downloaded", then auto-reset
+            else resetBatchProgressUi();
+
+            batchState.busy = false;
+            const wrapEl = document.getElementById(BATCH_BTN_ID);
+            if (wrapEl) wrapEl.style.opacity = '';
+            syncBatchUi();
+            return;
+        }
+
         const response = await browser.runtime.sendMessage({
             action: 'download_batch',
             data: { username, posts: payload }
@@ -759,6 +957,16 @@ async function startBatchDownload(mode) {
             // case no further progress messages will arrive, so don't re-arm the label.
             if (response.aborted) resetBatchProgressUi();
             else showBatchProgress(response.count);
+
+            // Per-item failures no longer abort the batch, so they have to be reported.
+            const failed = response.failed || [];
+            if (failed.length > 0) {
+                const sample = failed.slice(0, 3)
+                    .map((f) => `post ${f.postId} item #${f.position}: ${f.message}`).join('\n');
+                const more = failed.length > 3 ? `\n...and ${failed.length - 3} more` : '';
+                console.error(`[CivitaiDL] Batch: ${failed.length} of ${response.count + failed.length} item(s) failed.`, failed);
+                alert(`⚠️ Downloaded ${response.count} items, ${failed.length} failed.\n\n${sample}${more}`);
+            }
         } else {
             throw new Error(response && response.message ? response.message : 'Unknown error');
         }

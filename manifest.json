@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Civitai Post Downloader",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "Select and Download post galleries in one go. Custom file & folder naming and sorting files by post order.",
   "permissions": [
     "downloads",
@@ -21,7 +21,7 @@
     "open_in_tab": true
   },
   "background": {
-    "scripts": ["background.js"]
+    "scripts": ["shared.js", "background.js"]
   },
   "content_scripts": [
     {
@@ -29,7 +29,7 @@
 		    "https://civitai.com/*",
 		    "https://civitai.red/*"
 	    ],
-      "js": ["content.js"],
+      "js": ["shared.js", "content.js"],
       "run_at": "document_idle"
     }
   ],

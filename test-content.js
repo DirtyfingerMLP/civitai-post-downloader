@@ -27,7 +27,8 @@ for (const k of ['MutationObserver', 'NodeFilter', 'DOMParser', 'getComputedStyl
 }
 
 // Load content.js source, strip its timers/listeners side effects we don't need.
-let src = fs.readFileSync('content.js', 'utf8');
+// shared.js is prepended because the manifest loads it before content.js (same globals).
+let src = fs.readFileSync('shared.js', 'utf8') + '\n' + fs.readFileSync('content.js', 'utf8');
 src = src.replace(/setInterval\([^)]*\);/g, '');
 src += '\nmodule.exports = { collectLoadedPosts, getVisualCard, normalizeMediaUrl, scrapeMediaFromCards, isPostListPage, applySelectMode, batchState, SELECT_CLASS, CHECK_CLASS, BUTTON_ID, BATCH_BTN_ID, buildBatchButton, getActiveDownloadButton, extractMediaFromPostHtml, buildCdnUrl, extractTitleFromHtml, MEDIA_CDN_BUCKET, syncBatchUi, resolveBatchTargets, noteLoadedPosts, notePostId, harvestFromRecords, resetSeenPosts, seenPosts, clearSelection, finishSelectedDownload, startBatchDownload, showBatchProgress, resetBatchProgressUi, findPostAnchor };';
 

@@ -24,15 +24,20 @@
 
         #status { margin-left: 10px; color: #2b8a3e; font-weight: 600; font-size: 14px; opacity: 0; transition: opacity 0.5s; }
         #status.visible { opacity: 1; }
+        /* Inline validation message under a field; empty until something is wrong. */
+        .field-error { display: none; margin-top: 6px; color: #c92a2a; font-size: 12px; font-weight: 600; }
+        .field-error.visible { display: block; }
+        input[type="text"].invalid { border-color: #e03131; }
         strong { color: #555; }
     </style>
 </head>
 <body>
     <h2>Civitai Post Downloader Settings</h2>
 
-    <div class="group">
+    <div class="group" id="grp-prefix">
         <label for="prefixPattern">Order Prefix</label>
         <input type="text" id="prefixPattern" placeholder="pos_###">
+        <div class="field-error" id="err-prefixPattern"></div>
         <div class="help">
             Defines the <span class="tag">%prefix</span> tag variable.<br>
             Use <b>#</b> to set padding digits.<br>
@@ -40,31 +45,53 @@
         </div>
     </div>
 
-    <div class="group">
+    <!-- Desktop only: GeckoView cannot create subfolders, so these are hidden on Android. -->
+    <div class="group" id="grp-img">
         <label for="imgPattern">Image Folder Path</label>
         <input type="text" id="imgPattern">
+        <div class="field-error" id="err-imgPattern"></div>
         <div class="help">
             <strong>Allowed Tags:</strong> <span class="tag">%username</span> <span class="tag">%post-id</span> <span class="tag">%post-title</span><br>
             Use <b>/</b> to create subfolders (e.g. <code>Civitai/%username</code>).<br>
-            <em>Note: Illegal characters in titles will be auto-removed.</em>
+            <em id="note-img">Characters a filename cannot contain are removed automatically.</em>
         </div>
     </div>
 
-    <div class="group">
+    <div class="group" id="grp-vid">
         <label for="vidPattern">Video Folder Path</label>
         <input type="text" id="vidPattern">
+        <div class="field-error" id="err-vidPattern"></div>
         <div class="help">
             <strong>Allowed Tags:</strong> <span class="tag">%username</span> <span class="tag">%post-id</span> <span class="tag">%post-title</span>
         </div>
     </div>
 
-    <div class="group">
+    <!-- Android only: a single flat filename pattern, no folder paths. -->
+    <div class="group" id="grp-android-file">
+        <label for="androidFilePattern">Filename Pattern</label>
+        <input type="text" id="androidFilePattern">
+        <div class="field-error" id="err-androidFilePattern"></div>
+        <div class="help">
+            <strong>Allowed Tags:</strong> <span class="tag">%username</span> <span class="tag">%post-id</span> <span class="tag">%prefix</span> <span class="tag">%post-title</span> <span class="tag">%filename</span><br>
+            On Android the system chooses the download folder, so files are saved flat -
+            put the tags that control sorting first.
+        </div>
+    </div>
+
+    <div class="group" id="grp-file">
         <label for="filePattern">Filename Pattern</label>
         <input type="text" id="filePattern">
+        <div class="field-error" id="err-filePattern"></div>
         <div class="help">
             <strong>Allowed Tags:</strong> <span class="tag">%prefix</span> <span class="tag">%filename</span> <span class="tag">%username</span> <span class="tag">%post-id</span> <span class="tag">%post-title</span><br>
             <em>Note:</em> <span class="tag">%filename</span> is the original name <b>without</b> extension. The extension is always added automatically.
         </div>
+    </div>
+
+    <div id="android-note" class="help" style="display:none; margin-bottom:16px;">
+        <strong>Android detected.</strong> Firefox for Android has no download-folder API, so
+        folder paths are not available here and files land in your system download directory.
+        Filenames, order prefixes and tags work exactly as on desktop.
     </div>
 
     <div class="btn-container">
@@ -73,6 +100,7 @@
         <span id="status">Saved!</span>
     </div>
 
+    <script src="shared.js"></script>
     <script src="options.js"></script>
 </body>
 </html>

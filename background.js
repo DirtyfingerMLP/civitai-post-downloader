@@ -3,12 +3,17 @@ browser.action.onClicked.addListener(() => {
     browser.runtime.openOptionsPage();
 });
 
-const DEFAULTS = {
-    prefixPattern: 'pos_###',
-    imgPattern: 'civitai/%username %post-id [pics] %post-title',
-    vidPattern: 'civitai/%username %post-id [vids] %post-title',
-    filePattern: '%prefix %filename'
-};
+// Defaults + naming live in shared.js so the options page, the content script and this
+// background page can never drift apart. Desktop keeps using CPD_DESKTOP_DEFAULTS.
+const DEFAULTS = CPD_DESKTOP_DEFAULTS;
+
+// Defensive: GeckoView never settles downloads.download(), so if an Android page ever
+// reaches this path (user-agent detection disagreed with the real platform) we answer
+// with a visible error instead of hanging forever like v1.8.0 did.
+let isAndroidPlatform = false;
+browser.runtime.getPlatformInfo()
+    .then((info) => { isAndroidPlatform = !!(info && info.os === 'android'); })
+    .catch(() => { isAndroidPlatform = false; });
 
 // TRACKING STATE
 const downloadToTabMap = new Map(); 
@@ -19,6 +24,15 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.action === "open_settings") {
         browser.runtime.openOptionsPage();
         return;
+    }
+    if (message.action === "get_settings") {
+        // Used by the content script's Android pipeline, which cannot always reach
+        // browser.storage from a content script. Never called on desktop.
+        const scope = (message.scope === 'android') ? CPD_ANDROID_DEFAULTS : DEFAULTS;
+        browser.storage.local.get(Object.keys(scope))
+            .then((res) => sendResponse({ status: "success", settings: cpdResolveSettings(res || {}, scope) }))
+            .catch((error) => sendResponse({ status: "error", message: error.message }));
+        return true;
     }
     if (message.action === "download_media") {
         const tabId = sender.tab.id;
@@ -113,8 +127,8 @@ function handleDownloadFinish(downloadId) {
 
 async function processDownload(data, tabId, sendResponse) {
     try {
-        const count = await handleDownload(data, tabId);
-        sendResponse({ status: "success", count: count });
+        const result = await handleDownload(data, tabId);
+        sendResponse({ status: "success", count: result.count, failed: result.failed });
     } catch (error) {
         console.error("Background Error:", error);
         sendResponse({ status: "error", message: error.message });
@@ -135,6 +149,7 @@ async function processBatchDownload(data, tabId, sendResponse) {
         if (posts.length === 0) throw new Error("No posts in batch.");
 
         let totalQueued = 0;
+        const allFailed = [];
         for (const post of posts) {
             // Wait until the tab is below the concurrency gate, or until aborted.
             while (await getActiveCount(tabId) >= MAX_CONCURRENT) {
@@ -142,10 +157,13 @@ async function processBatchDownload(data, tabId, sendResponse) {
                 await sleep(500);
             }
             if (token.cancelled) break;
-            totalQueued += await handleDownload(post, tabId);
+            const result = await handleDownload(post, tabId);
+            totalQueued += result.count;
+            // Tag each failure with its post so the page can name what went wrong.
+            for (const f of result.failed) allFailed.push({ postId: post.postId, ...f });
         }
 
-        sendResponse({ status: "success", count: totalQueued, aborted: token.cancelled });
+        sendResponse({ status: "success", count: totalQueued, aborted: token.cancelled, failed: allFailed });
     } catch (error) {
         console.error("Background Batch Error:", error);
         sendResponse({ status: "error", message: error.message });
@@ -183,69 +201,15 @@ async function getActiveCount(tabId) {
 }
 
 // --- SANITIZATION & GENERATION ---
-function safeVar(str) {
-    if (!str) return "";
-    let s = str.replace(/[\r\n\t]/g, ' ');
-    s = s.replace(/[\x00-\x1F]/g, '');
-    s = s.replace(/[<>:"/\\|?*]/g, '_');
-    return s.trim();
-}
-
-function sanitizeSegment(str) {
-    let s = str.replace(/[<>:"/\\|?*]/g, '');
-    s = s.replace(/[\s\.]+$/, '');
-    return s.trim();
-}
-
-function generatePrefix(pattern, index) {
-    if (!pattern) return `pos_${index}`;
-    const matches = pattern.match(/#+/);
-    if (!matches) return pattern;
-    const hashes = matches[0];
-    const numberStr = String(index).padStart(hashes.length, '0');
-    return pattern.replace(hashes, numberStr);
-}
-
-function applyTags(pattern, data, item, prefix) {
-    let result = pattern;
-    result = result.replace(/%username/g, safeVar(data.username));
-    result = result.replace(/%post-id/g, safeVar(data.postId));
-    result = result.replace(/%post-title/g, safeVar(data.postTitle));
-    result = result.replace(/%tags/g, ''); 
-    result = result.replace(/%prefix/g, safeVar(prefix));
-    result = result.replace(/%filename/g, safeVar(item.originalFilename));
-    return result;
-}
-
-function buildFullPath(data, item, settings, prefix) {
-    const folderPattern = item.type === 'video' ? settings.vidPattern : settings.imgPattern;
-    const filePattern = settings.filePattern;
-
-    const rawPathString = applyTags(folderPattern, data, item, prefix);
-    const pathSegments = rawPathString.split('/');
-    const cleanPathSegments = pathSegments.map(seg => sanitizeSegment(seg)).filter(seg => seg.length > 0);
-    const cleanFolderPath = cleanPathSegments.join('/');
-
-    const rawFilenameString = applyTags(filePattern, data, item, prefix);
-    let cleanFilename = sanitizeSegment(rawFilenameString);
-    if (!cleanFilename) cleanFilename = `file_${Date.now()}`;
-    if (!cleanFilename.toLowerCase().endsWith(`.${item.ext}`)) {
-        cleanFilename += `.${item.ext}`;
-    }
-
-    return cleanFolderPath ? `${cleanFolderPath}/${cleanFilename}` : cleanFilename;
-}
+// safeVar/sanitizeSegment/generatePrefix/applyTags/buildFullPath now live in shared.js so
+// the options page can validate against exactly the rules the downloader applies.
 
 // --- MAIN LOOP ---
 async function handleDownload(data, tabId) {
-    const settings = await browser.storage.local.get(Object.keys(DEFAULTS));
-    
-    const config = {
-        prefixPattern: settings.prefixPattern || DEFAULTS.prefixPattern,
-        imgPattern: settings.imgPattern || DEFAULTS.imgPattern,
-        vidPattern: settings.vidPattern || DEFAULTS.vidPattern,
-        filePattern: settings.filePattern || DEFAULTS.filePattern
-    };
+    const stored = await browser.storage.local.get(Object.keys(DEFAULTS));
+    // cpdResolveSettings keeps a deliberately empty pattern empty (the old "|| DEFAULT"
+    // silently resurrected defaults for users who cleared a field on purpose).
+    const config = cpdResolveSettings(stored || {}, DEFAULTS);
 
     if (!tabDownloadSets.has(tabId)) {
         tabDownloadSets.set(tabId, new Set());
@@ -253,24 +217,33 @@ async function handleDownload(data, tabId) {
     const currentSet = tabDownloadSets.get(tabId);
 
     let downloadCount = 0;
+    const failed = [];
 
     for (const item of data.media) {
-        const prefix = generatePrefix(config.prefixPattern, item.position);
-        const fullPath = buildFullPath(data, item, config, prefix);
+        // One bad filename must never abort the rest of the post: collect and report.
+        try {
+            const prefix = cpdGeneratePrefix(config.prefixPattern, item.position);
+            const fullPath = cpdBuildFullPath(data, item, config, prefix);
 
-        const downloadId = await browser.downloads.download({
-            url: item.url,
-            filename: fullPath,
-            conflictAction: 'uniquify',
-            saveAs: false
-        });
+            const downloadId = await browser.downloads.download({
+                url: item.url,
+                filename: fullPath,
+                conflictAction: 'uniquify',
+                saveAs: false
+            });
 
-        if (downloadId) {
-            downloadToTabMap.set(downloadId, tabId);
-            currentSet.add(downloadId);
-            downloadCount++;
+            if (downloadId) {
+                downloadToTabMap.set(downloadId, tabId);
+                currentSet.add(downloadId);
+                downloadCount++;
+            } else {
+                failed.push({ position: item.position, message: "Download was not started." });
+            }
+        } catch (error) {
+            console.warn(`[CivitaiDL] Item ${item.position} of post ${data.postId} failed:`, error);
+            failed.push({ position: item.position, message: error.message || String(error) });
         }
     }
-    
-    return downloadCount;
+
+    return { count: downloadCount, failed };
 }

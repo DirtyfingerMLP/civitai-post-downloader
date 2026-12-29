@@ -18,25 +18,27 @@ Note: the listing above can lag a little while Mozilla finishes processing an up
 Until then you can install the very same signed build straight from this repository - click the link,
 then open the downloaded file with Firefox (it is signed by Mozilla, so no developer settings are needed):
 
-[dist/20500373bf344266a1c3-1.8.0.xpi](https://github.com/DirtyfingerMLP/civitai-post-downloader/raw/main/dist/20500373bf344266a1c3-1.8.0.xpi)
+[dist/20500373bf344266a1c3-1.8.1.xpi](https://github.com/DirtyfingerMLP/civitai-post-downloader/raw/main/dist/20500373bf344266a1c3-1.8.1.xpi)
 
 ## Requirements
 
 Firefox or any other browser that accepts .xpi files. 
 I haven't tried porting it for chrome yet.
 
-<img width="976" height="649" alt="civitai posts dl 1" src="https://github.com/user-attachments/assets/499f5748-f089-4ed7-a2c8-76c035ddb437" />
+## Android (Firefox for Android)
 
-## Download & Installation
+Downloads work on Firefox for Android too, with two platform limits:
 
-https://addons.mozilla.org/en-GB/firefox/addon/civitai-multi-post-downloader/
+* **No subfolders.** GeckoView has no download-folder API, so files are saved flat into your
+  system download directory. The settings page hides the folder fields there and offers a single
+  filename pattern instead; desktop keeps its image/video folder paths unchanged.
+* **Names and order still work.** The default Android pattern is
+  `%username %post-id %prefix %post-title %filename`, which groups files by author and post and
+  keeps them in the order they appear in the post (`pos_001`, `pos_002`, ...).
 
-Note: I just submitted it to Mozilla. It should be public in a few days.
-
-## Requirements
-
-Firefox or any other browser that accepts .xpi files. 
-I haven't tried porting it for chrome yet.
+Because the downloads API cannot report progress on Android, the extension fetches each file in
+the page and hands it to the browser directly. That means no pause/resume and no download-count
+progress bar there - just the files, correctly named.
 
 ## License
 
